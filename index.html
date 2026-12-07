@@ -1,0 +1,1230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D Cursor Animation</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000000;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #e2e8f0;
+      touch-action: none;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: #000000;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .hud-panel {
+      background: rgba(8, 10, 14, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.9);
+    }
+    .hud-btn {
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(18, 22, 30, 0.65);
+    }
+    .hud-btn:hover {
+      border-color: rgba(255, 255, 255, 0.5);
+      background: rgba(35, 42, 56, 0.8);
+      color: #ffffff;
+    }
+    .hud-btn.active {
+      border-color: rgba(186, 230, 253, 0.7);
+      background: rgba(14, 116, 144, 0.32);
+      color: #e0f2fe;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.25);
+    }
+    #cursor-reticle {
+      position: fixed;
+      width: 18px;
+      height: 18px;
+      border: 1px solid rgba(255, 255, 255, 0.4);
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 20;
+      transform: translate(-50%, -50%);
+      transition: opacity 0.25s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #cursor-reticle::after {
+      content: '';
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 8px #ffffff;
+    }
+    @media (pointer: coarse) {
+      #cursor-reticle {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 3D Viewport Container -->
+  <div id="canvas-container"></div>
+
+  <!-- Subtle Custom Cursor Target Indicator -->
+  <div id="cursor-reticle" style="opacity: 0;"></div>
+
+  <!-- Minimal Corner HUD Overlay (Top Left) -->
+  <div class="fixed top-4 left-4 sm:top-6 sm:left-6 z-10 pointer-events-none">
+    <div class="flex items-center gap-2.5">
+      <span class="w-2 h-2 rounded-full bg-white shadow-[0_0_10px_#ffffff] animate-pulse"></span>
+      <h1 class="text-xs sm:text-sm font-medium tracking-[0.26em] text-slate-100 uppercase">
+        OSTEON <span class="text-slate-500 font-light">//</span> <span class="text-slate-300 font-normal">20-LIMB IK</span>
+      </h1>
+    </div>
+    <p class="mt-1.5 text-[11px] text-slate-400/90 tracking-wide mono">
+      20 LEGS &bull; 20 CLAWED PAWS &bull; SPEED-SYNCED GAIT
+    </p>
+  </div>
+
+  <!-- Minimal Interactive Controls (Bottom Right) -->
+  <div class="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-10 flex flex-wrap items-center justify-end gap-2">
+    <div class="hud-panel rounded-full px-2 py-1.5 flex items-center gap-1.5 text-[11px] mono">
+      <button id="btn-autopilot" class="hud-btn rounded-full px-3 py-1.5 text-slate-300 cursor-pointer" title="Toggle Autonomous Wandering">
+        AUTO: <span id="autopilot-label">ON</span>
+      </button>
+      <button id="btn-ripples" class="hud-btn active rounded-full px-3 py-1.5 text-slate-300 cursor-pointer" title="Toggle Ground Step Ripples">
+        RIPPLES
+      </button>
+      <button id="btn-view" class="hud-btn rounded-full px-3 py-1.5 text-slate-300 cursor-pointer" title="Toggle Camera Angle">
+        VIEW: TOP-3D
+      </button>
+    </div>
+  </div>
+
+  <!-- Telemetry Readout (Bottom Left) -->
+  <div class="hidden sm:flex fixed bottom-6 left-6 z-10 pointer-events-none items-center gap-4 text-[10px] mono text-slate-500 tracking-wider">
+    <div>LIMBS: <span class="text-slate-200">20 LEGS / 20 PAWS</span></div>
+    <div>SPEED: <span id="stat-vel" class="text-slate-200">0.00 m/s</span></div>
+    <div>GAIT: <span id="stat-state" class="text-slate-300">WANDERING</span></div>
+  </div>
+
+  <script>
+    /**
+     * OSTEON // Interactive 20-Legged 3D Skeletal Centipede-Reptile
+     * -------------------------------------------------------------------------
+     * Uses synchronous Three.js r128 for 100% reliable rendering in any browser
+     * or sandboxed iframe without import-map/module load failures.
+     *
+     * Features:
+     * - 60 articulated vertebrae with dorsal spines, curved ribcages, and whip tail.
+     * - Detailed reptilian skull with jaw, zygomatic arches, and glowing eyes.
+     * - Exactly 20 long articulated legs (10 left + 10 right pairs) along the torso.
+     * - 20 detailed 5-toed splayed paws ("lapa") with sharp curved claws.
+     * - Dynamic toe curling when a paw lifts off the ground & flattening on plant.
+     * - Speed-coupled metachronal wave IK gait: slow cursor -> slow, graceful
+     *   limb & paw steps; fast cursor -> rapid metachronal ripple across all 20 legs.
+     */
+    window.addEventListener('load', function () {
+      if (typeof THREE === 'undefined') {
+        const err = document.createElement('div');
+        err.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-family:monospace;background:#000;';
+        err.textContent = 'WebGL / Three.js initialization unavailable.';
+        document.body.appendChild(err);
+        return;
+      }
+
+      // =========================================================================
+      // 1. CONFIGURATION & STATE
+      // =========================================================================
+      const CONFIG = {
+        segmentCount: 60,
+        baseSpacing: 0.34,
+        // 10 pairs of legs = 20 long legs & 20 5-toed paws distributed along torso
+        legAttachIndices: [6, 9, 12, 15, 18, 21, 24, 27, 30, 33],
+        bodyElevation: 0.68,
+        headSpringStiffness: 26.0,
+        headDamping: 8.6,
+        followStiffness: 24.0,
+        idleTimeout: 1.5
+      };
+
+      const state = {
+        pointerNDC: new THREE.Vector2(0, 0),
+        targetWorld: new THREE.Vector3(3.0, CONFIG.bodyElevation, 0.0),
+        headPos: new THREE.Vector3(3.0, CONFIG.bodyElevation, 0.0),
+        headVel: new THREE.Vector3(0, 0, 0),
+        headQuat: new THREE.Quaternion(),
+        headBank: 0,
+        lastMoveTime: performance.now() * 0.001,
+        hasUserInteracted: false,
+        autoPilotMode: 'auto', // 'auto', 'on', 'off'
+        showRipples: true,
+        cameraMode: 0,         // 0: High Top-3D, 1: Low Angled 3D
+        gaitPhase: 0
+      };
+
+      // =========================================================================
+      // 2. THREE.JS SCENE, CAMERA, RENDERER & LIGHTING
+      // =========================================================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x000000);
+
+      const camera = new THREE.PerspectiveCamera(
+        42,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        200
+      );
+      const camTargetPos = new THREE.Vector3(0, 27.5, 7.5);
+      const camLookTarget = new THREE.Vector3(0, 0, 0.5);
+      camera.position.copy(camTargetPos);
+      camera.lookAt(camLookTarget);
+
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance'
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      container.appendChild(renderer.domElement);
+
+      // Multi-source studio lighting so every bone & paw stands out crisply on #000000
+      const hemiLight = new THREE.HemisphereLight(0xeef6ff, 0x1e293b, 1.35);
+      scene.add(hemiLight);
+
+      const topKeyLight = new THREE.DirectionalLight(0xffffff, 1.65);
+      topKeyLight.position.set(6, 28, 10);
+      scene.add(topKeyLight);
+
+      const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.95);
+      rimLight.position.set(-14, 14, -12);
+      scene.add(rimLight);
+
+      const headGlowLight = new THREE.PointLight(0xe0f2fe, 1.2, 24);
+      headGlowLight.position.set(0, 3, 0);
+      scene.add(headGlowLight);
+
+      // =========================================================================
+      // 3. BRIGHT LUMINOUS WHITE & SILVER BONE MATERIALS
+      // =========================================================================
+      const boneWhiteMat = new THREE.MeshStandardMaterial({
+        color: 0xf4f8ff,
+        emissive: 0x263448,
+        emissiveIntensity: 0.55,
+        metalness: 0.25,
+        roughness: 0.28
+      });
+
+      const boneSilverMat = new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        emissive: 0x1b2636,
+        emissiveIntensity: 0.45,
+        metalness: 0.45,
+        roughness: 0.32
+      });
+
+      const jointNodeMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x7dd3fc,
+        emissiveIntensity: 0.65,
+        metalness: 0.3,
+        roughness: 0.2
+      });
+
+      const clawMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xbae6fd,
+        emissiveIntensity: 0.85,
+        roughness: 0.15
+      });
+
+      const spinalCoreMat = new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe
+      });
+
+      // =========================================================================
+      // 4. PROCEDURAL 3D REPTILIAN SKULL & 60-SEGMENT SPINE BUILDER
+      // =========================================================================
+      const creatureGroup = new THREE.Group();
+      scene.add(creatureGroup);
+
+      function buildReptileSkull() {
+        const skull = new THREE.Group();
+
+        // Main elongated reptilian cranium
+        const craniumGeo = new THREE.SphereGeometry(0.42, 18, 14);
+        craniumGeo.scale(0.86, 0.54, 1.52);
+        const cranium = new THREE.Mesh(craniumGeo, boneWhiteMat);
+        cranium.position.set(0, 0.04, -0.05);
+        skull.add(cranium);
+
+        // Tapered triangular snout
+        const snoutGeo = new THREE.ConeGeometry(0.32, 1.18, 6);
+        snoutGeo.rotateX(Math.PI / 2);
+        snoutGeo.scale(0.86, 0.44, 1.0);
+        const snout = new THREE.Mesh(snoutGeo, boneWhiteMat);
+        snout.position.set(0, 0.01, 0.72);
+        skull.add(snout);
+
+        // Sagittal midline crest
+        const ridgeGeo = new THREE.BoxGeometry(0.05, 0.09, 1.05);
+        const ridge = new THREE.Mesh(ridgeGeo, boneSilverMat);
+        ridge.position.set(0, 0.18, 0.14);
+        skull.add(ridge);
+
+        // Bilateral horns, cheekbone arches, glowing eyes & articulated mandible
+        for (const side of [-1, 1]) {
+          const hornCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(side * 0.22, 0.09, -0.15),
+            new THREE.Vector3(side * 0.40, 0.12, -0.52),
+            new THREE.Vector3(side * 0.30, 0.06, -0.84)
+          ]);
+          const horn = new THREE.Mesh(
+            new THREE.TubeGeometry(hornCurve, 10, 0.046, 7, false),
+            boneWhiteMat
+          );
+          skull.add(horn);
+
+          const cheekCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(side * 0.20, -0.01, 0.56),
+            new THREE.Vector3(side * 0.38, -0.02, 0.08),
+            new THREE.Vector3(side * 0.30, 0.01, -0.35)
+          ]);
+          const cheek = new THREE.Mesh(
+            new THREE.TubeGeometry(cheekCurve, 10, 0.038, 7, false),
+            boneSilverMat
+          );
+          skull.add(cheek);
+
+          // Glowing cyan-white orbital eye core
+          const eyeGeo = new THREE.SphereGeometry(0.072, 12, 12);
+          eyeGeo.scale(0.82, 0.78, 1.25);
+          const eye = new THREE.Mesh(eyeGeo, clawMat);
+          eye.position.set(side * 0.24, 0.06, 0.24);
+          skull.add(eye);
+
+          // Mandible (lower jaw)
+          const jawCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(side * 0.24, -0.09, -0.30),
+            new THREE.Vector3(side * 0.22, -0.14, 0.26),
+            new THREE.Vector3(0, -0.11, 0.94)
+          ]);
+          const jaw = new THREE.Mesh(
+            new THREE.TubeGeometry(jawCurve, 12, 0.032, 7, false),
+            boneSilverMat
+          );
+          skull.add(jaw);
+        }
+
+        return skull;
+      }
+
+      function getSpineProfile(index, totalCount) {
+        const t = index / Math.max(1, totalCount - 1);
+
+        // Ribcage spans from cervical neck (t ~ 0.07) across the 10 leg pairs (t ~ 0.58)
+        let ribFactor = 0;
+        if (t >= 0.06 && t <= 0.60) {
+          const u = (t - 0.06) / 0.54;
+          ribFactor = Math.sin(Math.pow(u, 0.8) * Math.PI);
+          ribFactor = Math.max(0, Math.pow(ribFactor, 0.72));
+        }
+
+        // Gradual anatomical taper from head through torso into long whip tail
+        const spineScale = THREE.MathUtils.lerp(1.0, 0.14, Math.pow(t, 1.12));
+        return { ribFactor, spineScale, t };
+      }
+
+      const legAttachSet = new Set(CONFIG.legAttachIndices);
+
+      function buildVertebraSegment(index, totalCount) {
+        const { ribFactor, spineScale, t } = getSpineProfile(index, totalCount);
+        const segGroup = new THREE.Group();
+
+        // 1. Vertebral Centrum
+        const centrumLen = 0.23 * spineScale;
+        const centrumRad = 0.12 * spineScale;
+        const centrumGeo = new THREE.CylinderGeometry(
+          centrumRad * 0.9,
+          centrumRad * 1.05,
+          centrumLen,
+          10
+        );
+        centrumGeo.rotateX(Math.PI / 2);
+        segGroup.add(new THREE.Mesh(centrumGeo, boneWhiteMat));
+
+        // 2. Intervertebral joint ring
+        const discGeo = new THREE.TorusGeometry(centrumRad * 0.95, 0.019 * spineScale, 6, 12);
+        const disc = new THREE.Mesh(discGeo, boneSilverMat);
+        disc.position.z = -centrumLen * 0.52;
+        segGroup.add(disc);
+
+        // 3. Dorsal spinous process
+        if (t < 0.88) {
+          const dorsalH = 0.24 * spineScale;
+          const dorsalGeo = new THREE.BoxGeometry(0.038 * spineScale, dorsalH, 0.14 * spineScale);
+          const dorsal = new THREE.Mesh(dorsalGeo, boneWhiteMat);
+          dorsal.position.set(0, centrumRad + dorsalH * 0.4, -0.02 * spineScale);
+          dorsal.rotation.x = -0.25;
+          segGroup.add(dorsal);
+        }
+
+        // 4. Transverse processes
+        const wingSpan = (0.25 + ribFactor * 0.14) * spineScale;
+        const wingGeo = new THREE.BoxGeometry(wingSpan * 2, 0.028 * spineScale, 0.056 * spineScale);
+        segGroup.add(new THREE.Mesh(wingGeo, boneSilverMat));
+
+        // 5. Limb Girdle Bridge & Socket Spheres for each of the 10 leg pairs (20 sockets)
+        if (legAttachSet.has(index)) {
+          const girdleWidth = 0.48 * THREE.MathUtils.lerp(1.05, 0.82, t);
+          const girdleGeo = new THREE.CylinderGeometry(0.046, 0.046, girdleWidth * 2, 8);
+          girdleGeo.rotateZ(Math.PI / 2);
+          const girdle = new THREE.Mesh(girdleGeo, boneWhiteMat);
+          girdle.position.set(0, -0.03, 0);
+          segGroup.add(girdle);
+
+          for (const side of [-1, 1]) {
+            const socket = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 10), jointNodeMat);
+            socket.position.set(side * girdleWidth, -0.03, 0);
+            segGroup.add(socket);
+          }
+        }
+
+        // 6. Bilateral Curved Rib Arches
+        const leftRibPivot = new THREE.Group();
+        const rightRibPivot = new THREE.Group();
+        segGroup.add(leftRibPivot, rightRibPivot);
+
+        if (ribFactor > 0.04) {
+          const ribWidth = 0.96 * ribFactor;
+          const ribDrop = 0.42 * ribFactor;
+          const ribSweepBack = -0.34 * ribFactor;
+          const ribThickness = Math.max(0.015, 0.028 * Math.pow(ribFactor, 0.65));
+
+          for (const side of [-1, 1]) {
+            const ribCurve = new THREE.CatmullRomCurve3([
+              new THREE.Vector3(side * centrumRad * 0.85, 0.02 * spineScale, 0),
+              new THREE.Vector3(side * (ribWidth * 0.65), -ribDrop * 0.18, ribSweepBack * 0.45),
+              new THREE.Vector3(side * ribWidth, -ribDrop * 0.68, ribSweepBack * 0.88),
+              new THREE.Vector3(side * (ribWidth * 0.62), -ribDrop * 1.08, ribSweepBack * 1.12)
+            ]);
+
+            const ribGeo = new THREE.TubeGeometry(ribCurve, 10, ribThickness, 6, false);
+            const ribMesh = new THREE.Mesh(ribGeo, boneWhiteMat);
+            if (side === -1) leftRibPivot.add(ribMesh);
+            else rightRibPivot.add(ribMesh);
+          }
+        }
+
+        return {
+          mesh: segGroup,
+          leftRibPivot,
+          rightRibPivot,
+          ribFactor,
+          spineScale,
+          spacing: CONFIG.baseSpacing * THREE.MathUtils.lerp(1.02, 0.50, Math.pow(t, 1.1)),
+          pos: new THREE.Vector3(),
+          quat: new THREE.Quaternion(),
+          roll: 0
+        };
+      }
+
+      // =========================================================================
+      // 5. 20 LONG ARTICULATED LEGS & 20 5-TOED CLAWED PAWS ("LAPA")
+      // =========================================================================
+      const _boneMid = new THREE.Vector3();
+      const _boneDir = new THREE.Vector3();
+      const _boneUp = new THREE.Vector3(0, 1, 0);
+      const _boneQuat = new THREE.Quaternion();
+
+      function alignBoneBetween(mesh, pointA, pointB) {
+        _boneMid.addVectors(pointA, pointB).multiplyScalar(0.5);
+        mesh.position.copy(_boneMid);
+
+        _boneDir.subVectors(pointB, pointA);
+        const len = _boneDir.length();
+        if (len > 0.0001) {
+          _boneDir.divideScalar(len);
+          _boneQuat.setFromUnitVectors(_boneUp, _boneDir);
+          mesh.quaternion.copy(_boneQuat);
+          mesh.scale.set(1, len, 1);
+        }
+      }
+
+      /**
+       * Builds a detailed 5-toed splayed reptilian paw ("lapa") with dynamic toe
+       * pivots so the 5 toes curl naturally when lifted in mid-step and spread
+       * wide and flat when planted on the ground.
+       */
+      function buildReptilePaw(side, pawScale) {
+        const pawGroup = new THREE.Group();
+        const toePivots = [];
+
+        // Carpal / Tarsal palm pad cluster
+        const palmGeo = new THREE.SphereGeometry(0.082 * pawScale, 10, 8);
+        palmGeo.scale(1.3, 0.55, 1.15);
+        const palmMesh = new THREE.Mesh(palmGeo, boneWhiteMat);
+        palmMesh.position.set(0, 0.032 * pawScale, 0.035 * pawScale);
+        pawGroup.add(palmMesh);
+
+        // 5 Splayed Reptile Toes (fanning outward in XZ plane)
+        const toeAngles = [-0.88, -0.44, 0.0, 0.44, 0.88];
+        const toeLengths = [0.34, 0.46, 0.54, 0.48, 0.36];
+
+        for (let d = 0; d < 5; d++) {
+          const angle = toeAngles[d] * side + side * 0.24;
+          const totalLen = toeLengths[d] * pawScale;
+
+          const toePivot = new THREE.Group();
+          toePivot.position.set(
+            Math.sin(angle) * 0.05 * pawScale,
+            0.024 * pawScale,
+            Math.cos(angle) * 0.055 * pawScale
+          );
+          toePivot.rotation.y = angle;
+          pawGroup.add(toePivot);
+          toePivots.push(toePivot);
+
+          // Proximal phalanx bone
+          const seg1Len = totalLen * 0.55;
+          const phalanx1Geo = new THREE.CylinderGeometry(0.016 * pawScale, 0.022 * pawScale, seg1Len, 6);
+          phalanx1Geo.rotateX(Math.PI / 2);
+          const phalanx1 = new THREE.Mesh(phalanx1Geo, boneWhiteMat);
+          phalanx1.position.set(0, 0.012 * pawScale, seg1Len * 0.5);
+          toePivot.add(phalanx1);
+
+          // Knuckle joint sphere
+          const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.022 * pawScale, 7, 7), jointNodeMat);
+          knuckle.position.set(0, 0.014 * pawScale, seg1Len);
+          toePivot.add(knuckle);
+
+          // Distal phalanx bone
+          const seg2Len = totalLen * 0.45;
+          const phalanx2Geo = new THREE.CylinderGeometry(0.012 * pawScale, 0.016 * pawScale, seg2Len, 6);
+          phalanx2Geo.rotateX(Math.PI / 2);
+          const phalanx2 = new THREE.Mesh(phalanx2Geo, boneSilverMat);
+          phalanx2.position.set(0, 0.008 * pawScale, seg1Len + seg2Len * 0.5);
+          toePivot.add(phalanx2);
+
+          // Sharp curved claw tip
+          const clawLen = 0.165 * pawScale;
+          const clawGeo = new THREE.ConeGeometry(0.016 * pawScale, clawLen, 6);
+          clawGeo.rotateX(Math.PI / 2 + 0.18);
+          const claw = new THREE.Mesh(clawGeo, clawMat);
+          claw.position.set(0, -0.004 * pawScale, seg1Len + seg2Len + clawLen * 0.42);
+          toePivot.add(claw);
+        }
+
+        return { pawGroup, toePivots };
+      }
+
+      // Shared geometries for all 20 legs to keep rendering fast and crisp at 60fps
+      const sharedUpperGeo = new THREE.CylinderGeometry(0.040, 0.054, 1.0, 8);
+      const sharedSubGeo = new THREE.CylinderGeometry(0.020, 0.024, 1.0, 6);
+      const sharedLowerGeo = new THREE.CylinderGeometry(0.032, 0.044, 1.0, 8);
+      const sharedKneeGeo = new THREE.SphereGeometry(0.076, 10, 10);
+      const sharedAnkleGeo = new THREE.SphereGeometry(0.066, 10, 10);
+      const sharedRippleGeo = new THREE.RingGeometry(0.24, 0.30, 24);
+      sharedRippleGeo.rotateX(-Math.PI / 2);
+
+      /**
+       * Creates one of the 20 long articulated limbs + 5-toed paw ("lapa").
+       */
+      function createReptileLeg(pairIndex, segIndex, side) {
+        // Gentle anatomical curve: middle torso legs are longest, front & rear slightly sleeker
+        const pairNorm = pairIndex / (CONFIG.legAttachIndices.length - 1); // 0..1
+        const sizeCurve = 0.90 + Math.sin(pairNorm * Math.PI) * 0.22;
+
+        const upperLen = 1.48 * sizeCurve; // Humerus / Femur
+        const lowerLen = 1.56 * sizeCurve; // Radius-Ulna / Tibia-Fibula
+        const pawScale = 0.95 + Math.sin(pairNorm * Math.PI) * 0.15;
+
+        const upperMesh = new THREE.Mesh(sharedUpperGeo, boneWhiteMat);
+        const upperSubMesh = new THREE.Mesh(sharedSubGeo, boneSilverMat);
+        const kneeMesh = new THREE.Mesh(sharedKneeGeo, jointNodeMat);
+        const lowerMesh = new THREE.Mesh(sharedLowerGeo, boneWhiteMat);
+        const lowerSubMesh = new THREE.Mesh(sharedSubGeo, boneSilverMat);
+        const ankleMesh = new THREE.Mesh(sharedAnkleGeo, jointNodeMat);
+
+        creatureGroup.add(upperMesh, upperSubMesh, kneeMesh, lowerMesh, lowerSubMesh, ankleMesh);
+
+        const { pawGroup, toePivots } = buildReptilePaw(side, pawScale);
+        creatureGroup.add(pawGroup);
+
+        const rippleMat = new THREE.MeshBasicMaterial({
+          color: 0x7dd3fc,
+          transparent: true,
+          opacity: 0.0,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        const rippleMesh = new THREE.Mesh(sharedRippleGeo, rippleMat);
+        rippleMesh.position.y = 0.005;
+        scene.add(rippleMesh);
+
+        // Metachronal phase offset so steps flow like an organic wave from head to tail
+        // Alternating left (-1) and right (+1) by half a cycle (0.5)
+        const wavePhaseOffset = pairIndex * 0.32 + (side === 1 ? 0.5 : 0.0);
+
+        return {
+          pairIndex,
+          segIndex,
+          side,
+          isFrontHalf: pairIndex < 5,
+          upperLen,
+          lowerLen,
+          upperMesh,
+          upperSubMesh,
+          kneeMesh,
+          lowerMesh,
+          lowerSubMesh,
+          ankleMesh,
+          pawMesh: pawGroup,
+          toePivots,
+          rippleMesh,
+          rippleAge: 99,
+          wavePhaseOffset,
+          lateralReach: 2.15 * sizeCurve,
+          foreAftOffset: (0.28 - pairNorm * 0.56),
+          girdleOffset: 0.48 * THREE.MathUtils.lerp(1.05, 0.82, segIndex / CONFIG.segmentCount),
+          hipPos: new THREE.Vector3(),
+          kneePos: new THREE.Vector3(),
+          footPos: new THREE.Vector3(),
+          stepStartPos: new THREE.Vector3(),
+          stepTargetPos: new THREE.Vector3(),
+          footYaw: 0,
+          stepStartYaw: 0,
+          stepTargetYaw: 0,
+          isStepping: false,
+          stepProgress: 0,
+          liftAmount: 0
+        };
+      }
+
+      // =========================================================================
+      // 6. ANALYTICAL 2-BONE INVERSE KINEMATICS SOLVER
+      // =========================================================================
+      const _ikHipToFoot = new THREE.Vector3();
+      const _ikDir = new THREE.Vector3();
+      const _ikBendDir = new THREE.Vector3();
+
+      function solveTwoBoneIK(hipPos, footPos, L1, L2, poleDir, outKneePos) {
+        _ikHipToFoot.subVectors(footPos, hipPos);
+        const rawDist = _ikHipToFoot.length();
+
+        const maxReach = (L1 + L2) * 0.96;
+        const minReach = Math.abs(L1 - L2) + 0.15;
+        const d = THREE.MathUtils.clamp(rawDist, minReach, maxReach);
+
+        if (rawDist > 0.0001) {
+          _ikDir.copy(_ikHipToFoot).divideScalar(rawDist);
+        } else {
+          _ikDir.set(0, -1, 0);
+        }
+
+        const cosAlpha = THREE.MathUtils.clamp(
+          (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d),
+          -1,
+          1
+        );
+        const a = L1 * cosAlpha;
+        const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+
+        _ikBendDir.copy(poleDir).addScaledVector(_ikDir, -poleDir.dot(_ikDir));
+        if (_ikBendDir.lengthSq() < 0.0001) {
+          _ikBendDir.set(0, 1, 0);
+        } else {
+          _ikBendDir.normalize();
+        }
+
+        outKneePos
+          .copy(hipPos)
+          .addScaledVector(_ikDir, a)
+          .addScaledVector(_ikBendDir, h);
+      }
+
+      // =========================================================================
+      // 7. INITIALIZE SKULL, 60 VERTEBRAE & ALL 20 LEGS / 20 PAWS
+      // =========================================================================
+      const skullMesh = buildReptileSkull();
+      creatureGroup.add(skullMesh);
+
+      const segments = [];
+      let spinalCordMesh = null;
+      const legs = [];
+
+      function initCreature() {
+        let accumDist = 0.56;
+        state.headPos.set(4.2, CONFIG.bodyElevation, -0.5);
+        state.targetWorld.copy(state.headPos);
+
+        for (let i = 0; i < CONFIG.segmentCount; i++) {
+          const seg = buildVertebraSegment(i, CONFIG.segmentCount);
+          const t = i / (CONFIG.segmentCount - 1);
+
+          // Graceful S-curve starting pose centered in the viewport
+          const x = state.headPos.x - accumDist * 0.94;
+          const z = state.headPos.z + Math.sin(t * Math.PI * 2.2) * 2.0 * (0.35 + t * 0.65);
+          const y = CONFIG.bodyElevation * THREE.MathUtils.lerp(1.0, 0.22, Math.pow(t, 1.45));
+
+          seg.pos.set(x, y, z);
+          seg.mesh.position.copy(seg.pos);
+          creatureGroup.add(seg.mesh);
+          segments.push(seg);
+
+          accumDist += seg.spacing;
+        }
+
+        const initDir = new THREE.Vector3().subVectors(state.headPos, segments[0].pos).normalize();
+        const lookMat = new THREE.Matrix4().lookAt(
+          state.headPos.clone().add(initDir),
+          state.headPos,
+          new THREE.Vector3(0, 1, 0)
+        );
+        state.headQuat.setFromRotationMatrix(lookMat);
+        skullMesh.position.copy(state.headPos);
+        skullMesh.quaternion.copy(state.headQuat);
+
+        for (let i = 0; i < segments.length; i++) {
+          const leader = i === 0 ? state.headPos : segments[i - 1].pos;
+          const dir = new THREE.Vector3().subVectors(leader, segments[i].pos).normalize();
+          const m = new THREE.Matrix4().lookAt(
+            segments[i].pos.clone().add(dir),
+            segments[i].pos,
+            new THREE.Vector3(0, 1, 0)
+          );
+          segments[i].quat.setFromRotationMatrix(m);
+          segments[i].mesh.quaternion.copy(segments[i].quat);
+        }
+
+        // Create 10 pairs = 20 long legs + 20 5-toed paws
+        for (let p = 0; p < CONFIG.legAttachIndices.length; p++) {
+          const segIdx = CONFIG.legAttachIndices[p];
+          legs.push(createReptileLeg(p, segIdx, -1));
+          legs.push(createReptileLeg(p, segIdx, 1));
+        }
+
+        // Plant all 20 paws cleanly on ground y = 0 in initial stance
+        for (const leg of legs) {
+          const seg = segments[leg.segIndex];
+          const rightVec = new THREE.Vector3(1, 0, 0).applyQuaternion(seg.quat);
+          const fwdVec = new THREE.Vector3(0, 0, 1).applyQuaternion(seg.quat);
+
+          leg.footPos
+            .copy(seg.pos)
+            .addScaledVector(rightVec, leg.side * leg.lateralReach)
+            .addScaledVector(fwdVec, leg.foreAftOffset);
+          leg.footPos.y = 0;
+          leg.stepStartPos.copy(leg.footPos);
+          leg.stepTargetPos.copy(leg.footPos);
+
+          const yaw = Math.atan2(fwdVec.x, fwdVec.z) + leg.side * 0.25;
+          leg.footYaw = yaw;
+          leg.stepStartYaw = yaw;
+          leg.stepTargetYaw = yaw;
+        }
+
+        updateSpinalCord();
+      }
+
+      function updateSpinalCord() {
+        const points = [state.headPos.clone()];
+        for (let i = 0; i < segments.length; i += 2) {
+          points.push(segments[i].pos);
+        }
+        points.push(segments[segments.length - 1].pos);
+
+        const curve = new THREE.CatmullRomCurve3(points);
+        const newGeo = new THREE.TubeGeometry(curve, 100, 0.032, 6, false);
+
+        if (!spinalCordMesh) {
+          spinalCordMesh = new THREE.Mesh(newGeo, spinalCoreMat);
+          creatureGroup.add(spinalCordMesh);
+        } else {
+          spinalCordMesh.geometry.dispose();
+          spinalCordMesh.geometry = newGeo;
+        }
+      }
+
+      initCreature();
+
+      // =========================================================================
+      // 8. MOUSE & TOUCH INPUT TRACKING
+      // =========================================================================
+      const reticle = document.getElementById('cursor-reticle');
+      const raycaster = new THREE.Raycaster();
+      const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -CONFIG.bodyElevation);
+      const planeHit = new THREE.Vector3();
+
+      function updatePointerTarget(clientX, clientY) {
+        state.pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        state.pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+
+        reticle.style.opacity = '1';
+        reticle.style.left = `${clientX}px`;
+        reticle.style.top = `${clientY}px`;
+
+        raycaster.setFromCamera(state.pointerNDC, camera);
+        if (raycaster.ray.intersectPlane(groundPlane, planeHit)) {
+          planeHit.x = THREE.MathUtils.clamp(planeHit.x, -21, 21);
+          planeHit.z = THREE.MathUtils.clamp(planeHit.z, -15, 15);
+          planeHit.y = CONFIG.bodyElevation;
+          state.targetWorld.copy(planeHit);
+        }
+
+        state.lastMoveTime = performance.now() * 0.001;
+        state.hasUserInteracted = true;
+
+        if (state.autoPilotMode === 'on') {
+          state.autoPilotMode = 'auto';
+          updateHUDLabels();
+        }
+      }
+
+      window.addEventListener('mousemove', (e) => updatePointerTarget(e.clientX, e.clientY), { passive: true });
+      window.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) updatePointerTarget(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      window.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) updatePointerTarget(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      window.addEventListener('mouseleave', () => {
+        reticle.style.opacity = '0';
+      });
+
+      // =========================================================================
+      // 9. HUD BUTTON CONTROLS
+      // =========================================================================
+      const btnAutoPilot = document.getElementById('btn-autopilot');
+      const autoPilotLabel = document.getElementById('autopilot-label');
+      const btnRipples = document.getElementById('btn-ripples');
+      const btnView = document.getElementById('btn-view');
+      const statVel = document.getElementById('stat-vel');
+      const statState = document.getElementById('stat-state');
+
+      function updateHUDLabels() {
+        if (state.autoPilotMode === 'on') {
+          btnAutoPilot.classList.add('active');
+          autoPilotLabel.textContent = 'ON';
+        } else if (state.autoPilotMode === 'off') {
+          btnAutoPilot.classList.remove('active');
+          autoPilotLabel.textContent = 'OFF';
+        } else {
+          btnAutoPilot.classList.remove('active');
+          autoPilotLabel.textContent = 'AUTO';
+        }
+      }
+
+      btnAutoPilot.addEventListener('click', () => {
+        state.autoPilotMode = state.autoPilotMode === 'on' ? 'off' : 'on';
+        updateHUDLabels();
+      });
+
+      btnRipples.addEventListener('click', () => {
+        state.showRipples = !state.showRipples;
+        btnRipples.classList.toggle('active', state.showRipples);
+      });
+
+      btnView.addEventListener('click', () => {
+        state.cameraMode = (state.cameraMode + 1) % 2;
+        btnView.textContent = state.cameraMode === 0 ? 'VIEW: TOP-3D' : 'VIEW: LOW-3D';
+        onWindowResize();
+      });
+
+      // =========================================================================
+      // 10. BIOMECHANICAL SPINE & SPEED-COUPLED 20-LEG IK SIMULATION
+      // =========================================================================
+      const _upVec = new THREE.Vector3(0, 1, 0);
+      const _forwardVec = new THREE.Vector3();
+      const _desiredDir = new THREE.Vector3();
+      const _targetMat = new THREE.Matrix4();
+      const _targetQuat = new THREE.Quaternion();
+      const _rollQuat = new THREE.Quaternion();
+      const _segDir = new THREE.Vector3();
+      const _segTargetPos = new THREE.Vector3();
+      const _lateralVec = new THREE.Vector3();
+      const _rightVec = new THREE.Vector3();
+      const _idealFootPos = new THREE.Vector3();
+      const _poleDir = new THREE.Vector3();
+      const _subOffset = new THREE.Vector3();
+      const _pA = new THREE.Vector3();
+      const _pB = new THREE.Vector3();
+
+      function updateSimulation(dt, now) {
+        const timeSinceMove = now - state.lastMoveTime;
+
+        const isAutoGliding =
+          state.autoPilotMode === 'on' ||
+          (state.autoPilotMode === 'auto' && !state.hasUserInteracted && timeSinceMove > 1.2);
+
+        if (isAutoGliding) {
+          // Gentle figure-eight glide immediately upon load so the 20 legs & paws are active
+          const t = now * 0.42;
+          state.targetWorld.set(
+            Math.sin(t) * 7.8,
+            CONFIG.bodyElevation,
+            Math.sin(t * 2.0) * 3.8
+          );
+        }
+
+        // ---------------------------------------------------------------------
+        // A. HEAD SPRING-DAMPER KINEMATICS (SCALES NATURALLY TO CURSOR SPEED)
+        // ---------------------------------------------------------------------
+        const displacement = new THREE.Vector3().subVectors(state.targetWorld, state.headPos);
+        displacement.y = 0;
+
+        const springAccel = displacement.clone().multiplyScalar(CONFIG.headSpringStiffness);
+        const dampingAccel = state.headVel.clone().multiplyScalar(-CONFIG.headDamping);
+        const totalAccel = springAccel.add(dampingAccel);
+
+        state.headVel.addScaledVector(totalAccel, dt);
+        if (state.headVel.length() > 26) {
+          state.headVel.setLength(26);
+        }
+        state.headPos.addScaledVector(state.headVel, dt);
+        state.headPos.y = CONFIG.bodyElevation + Math.sin(now * 2.4) * 0.024;
+
+        headGlowLight.position.set(state.headPos.x, state.headPos.y + 3.0, state.headPos.z);
+
+        const speed = Math.hypot(state.headVel.x, state.headVel.z);
+        statVel.textContent = `${speed.toFixed(2)} m/s`;
+
+        if (isAutoGliding) {
+          statState.textContent = 'WANDERING';
+        } else if (speed < 0.07 && timeSinceMove > CONFIG.idleTimeout) {
+          statState.textContent = 'RESTING';
+        } else if (speed < 1.8) {
+          statState.textContent = 'SLOW CRAWL';
+        } else {
+          statState.textContent = 'FAST WAVE';
+        }
+
+        // Head orientation
+        _forwardVec.set(0, 0, 1).applyQuaternion(state.headQuat);
+        _forwardVec.y = 0;
+        if (_forwardVec.lengthSq() > 0.0001) _forwardVec.normalize();
+        else _forwardVec.set(1, 0, 0);
+
+        if (speed > 0.05) {
+          _desiredDir.set(state.headVel.x, 0, state.headVel.z).normalize();
+          if (displacement.lengthSq() > 0.0004) {
+            _desiredDir.lerp(displacement.clone().normalize(), 0.25).normalize();
+          }
+        } else {
+          _desiredDir.copy(_forwardVec);
+        }
+
+        const crossTurn = new THREE.Vector3().crossVectors(_forwardVec, _desiredDir);
+        const targetBank = THREE.MathUtils.clamp(-crossTurn.y * 0.35 * Math.min(1.5, speed * 0.25), -0.35, 0.35);
+        state.headBank = THREE.MathUtils.lerp(state.headBank, targetBank, 1 - Math.exp(-7.0 * dt));
+
+        const lookTarget = state.headPos.clone().add(_desiredDir);
+        _targetMat.lookAt(lookTarget, state.headPos, _upVec);
+        _targetQuat.setFromRotationMatrix(_targetMat);
+        _rollQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), state.headBank);
+        _targetQuat.multiply(_rollQuat);
+
+        state.headQuat.slerp(_targetQuat, 1 - Math.exp(-12.0 * dt));
+        skullMesh.position.copy(state.headPos);
+        skullMesh.quaternion.copy(state.headQuat);
+
+        // ---------------------------------------------------------------------
+        // B. 60-VERTEBRA SPINE & WHIP-TAIL SEGMENT FOLLOWING
+        // ---------------------------------------------------------------------
+        const skullBack = new THREE.Vector3(0, -0.02, -0.54).applyQuaternion(state.headQuat);
+        let leaderPos = state.headPos.clone().add(skullBack);
+        let leaderBank = state.headBank;
+
+        const moveFactor = THREE.MathUtils.clamp(speed / 4.5, 0, 1);
+        // Advance gait phase strictly proportional to body speed
+        state.gaitPhase += (0.35 + speed * 0.85) * dt;
+
+        for (let i = 0; i < segments.length; i++) {
+          const seg = segments[i];
+          const t = i / (segments.length - 1);
+
+          _segDir.subVectors(leaderPos, seg.pos);
+          const dist = _segDir.length();
+          if (dist > 0.0001) _segDir.divideScalar(dist);
+          else _segDir.set(0, 0, 1);
+
+          _segTargetPos.copy(leaderPos).addScaledVector(_segDir, -seg.spacing);
+
+          // Serpentine wave scales with speed: subtle during slow crawl, fluid when fast
+          const waveFreq = 1.4 + moveFactor * 4.8;
+          const tailEnvelope = t < 0.55 ? 0.32 + t * 0.55 : 0.62 + Math.pow((t - 0.55) / 0.45, 1.3) * 1.45;
+          const waveAmp = (0.004 + moveFactor * 0.032) * tailEnvelope;
+
+          _lateralVec.crossVectors(_segDir, _upVec);
+          if (_lateralVec.lengthSq() < 0.0001) _lateralVec.set(1, 0, 0);
+          else _lateralVec.normalize();
+
+          const phase = now * waveFreq - i * 0.28;
+          _segTargetPos.addScaledVector(_lateralVec, Math.sin(phase) * waveAmp);
+
+          const targetY = CONFIG.bodyElevation * THREE.MathUtils.lerp(1.0, 0.14, Math.pow(t, 1.55)) +
+            Math.sin(now * 2.2 - i * 0.14) * 0.015 * (1 - t * 0.5);
+          _segTargetPos.y = THREE.MathUtils.lerp(seg.pos.y, targetY, 1 - Math.exp(-10 * dt));
+
+          seg.pos.lerp(_segTargetPos, 1 - Math.exp(-(CONFIG.followStiffness + 14) * dt));
+
+          // Enforce exact inter-vertebral spacing
+          const postDir = new THREE.Vector3().subVectors(leaderPos, seg.pos);
+          const postDist = postDir.length();
+          if (postDist > 0.0001) {
+            postDir.divideScalar(postDist);
+            seg.pos.copy(leaderPos).addScaledVector(postDir, -seg.spacing);
+          }
+
+          const segLook = seg.pos.clone().add(postDir);
+          _targetMat.lookAt(segLook, seg.pos, _upVec);
+          _targetQuat.setFromRotationMatrix(_targetMat);
+
+          seg.roll = THREE.MathUtils.lerp(seg.roll, leaderBank * 0.94, 1 - Math.exp(-8.0 * dt));
+          _rollQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), seg.roll);
+          _targetQuat.multiply(_rollQuat);
+
+          seg.quat.slerp(_targetQuat, 1 - Math.exp(-16.0 * dt));
+          seg.mesh.position.copy(seg.pos);
+          seg.mesh.quaternion.copy(seg.quat);
+
+          if (seg.ribFactor > 0.05) {
+            const breath = Math.sin(now * 2.3 - i * 0.16) * 0.042 * seg.ribFactor;
+            seg.leftRibPivot.rotation.z = breath;
+            seg.rightRibPivot.rotation.z = -breath;
+          }
+
+          leaderPos = seg.pos;
+          leaderBank = seg.roll;
+        }
+
+        updateSpinalCord();
+
+        // ---------------------------------------------------------------------
+        // C. SPEED-COUPLED METACHRONAL IK STEPPING FOR ALL 20 LEGS & 20 PAWS
+        // ---------------------------------------------------------------------
+        for (let l = 0; l < legs.length; l++) {
+          const leg = legs[l];
+          const attachSeg = segments[leg.segIndex];
+
+          _rightVec.set(1, 0, 0).applyQuaternion(attachSeg.quat).normalize();
+          _forwardVec.set(0, 0, 1).applyQuaternion(attachSeg.quat).normalize();
+
+          leg.hipPos
+            .copy(attachSeg.pos)
+            .addScaledVector(_rightVec, leg.side * leg.girdleOffset);
+          leg.hipPos.y -= 0.03;
+
+          // Velocity look-ahead for ideal stance target on ground (y = 0)
+          const strideLead = THREE.MathUtils.clamp(speed * 0.22, 0.0, 0.78);
+          _idealFootPos
+            .copy(attachSeg.pos)
+            .addScaledVector(_rightVec, leg.side * leg.lateralReach)
+            .addScaledVector(_forwardVec, leg.foreAftOffset + strideLead);
+          _idealFootPos.y = 0;
+
+          const idealYaw = Math.atan2(_forwardVec.x, _forwardVec.z) + leg.side * 0.22;
+
+          const footDrift = Math.hypot(
+            _idealFootPos.x - leg.footPos.x,
+            _idealFootPos.z - leg.footPos.z
+          );
+          const yawDrift = Math.abs(
+            Math.atan2(Math.sin(idealYaw - leg.footYaw), Math.cos(idealYaw - leg.footYaw))
+          );
+
+          // Metachronal wave gate: coordinates all 20 legs so adjacent legs step
+          // in a smooth flowing wave rather than all lifting simultaneously
+          const waveVal = Math.sin((state.gaitPhase - leg.wavePhaseOffset) * Math.PI * 2);
+          const wavePermitsStep = waveVal > -0.25 || footDrift > 1.25;
+          const stepThreshold = speed < 0.25 ? 0.78 : 0.62;
+
+          if (!leg.isStepping && wavePermitsStep && (footDrift > stepThreshold || yawDrift > 0.6)) {
+            leg.isStepping = true;
+            leg.stepProgress = 0;
+            leg.stepStartPos.copy(leg.footPos);
+            leg.stepStartPos.y = 0;
+
+            leg.stepTargetPos
+              .copy(_idealFootPos)
+              .addScaledVector(_forwardVec, Math.min(0.38, speed * 0.13));
+            leg.stepTargetPos.y = 0;
+
+            leg.stepStartYaw = leg.footYaw;
+            leg.stepTargetYaw = idealYaw;
+          }
+
+          // Advance step proportional to cursor speed!
+          // Slow cursor -> slow, graceful step (~1.25s per step)
+          // Fast cursor -> quick, agile metachronal step (~0.18s per step)
+          if (leg.isStepping) {
+            const stepRate = THREE.MathUtils.clamp(0.75 + speed * 0.72, 0.75, 5.8);
+            leg.stepProgress += stepRate * dt;
+
+            if (leg.stepProgress >= 1.0) {
+              leg.stepProgress = 1.0;
+              leg.isStepping = false;
+              leg.liftAmount = 0;
+              leg.footPos.copy(leg.stepTargetPos);
+              leg.footPos.y = 0;
+              leg.footYaw = leg.stepTargetYaw;
+              leg.rippleAge = 0;
+            } else {
+              const u = leg.stepProgress;
+              const smoothU = u * u * (3 - 2 * u);
+              leg.footPos.lerpVectors(leg.stepStartPos, leg.stepTargetPos, smoothU);
+
+              const arc = Math.sin(u * Math.PI);
+              leg.liftAmount = arc;
+              const liftHeight = THREE.MathUtils.clamp(0.24 + speed * 0.032, 0.24, 0.45);
+              leg.footPos.y = arc * liftHeight;
+
+              const deltaYaw = Math.atan2(
+                Math.sin(leg.stepTargetYaw - leg.stepStartYaw),
+                Math.cos(leg.stepTargetYaw - leg.stepStartYaw)
+              );
+              leg.footYaw = leg.stepStartYaw + deltaYaw * smoothU;
+            }
+          } else {
+            leg.footPos.y = 0;
+            leg.liftAmount = 0;
+          }
+
+          // Outward reptilian knee/elbow pole vector
+          _poleDir
+            .set(0, 1.38, 0)
+            .addScaledVector(_rightVec, leg.side * 1.48)
+            .addScaledVector(_forwardVec, leg.isFrontHalf ? -0.58 : 0.64)
+            .normalize();
+
+          solveTwoBoneIK(
+            leg.hipPos,
+            leg.footPos,
+            leg.upperLen,
+            leg.lowerLen,
+            _poleDir,
+            leg.kneePos
+          );
+
+          // Align upper & lower limb bones + parallel radius/fibula detail
+          alignBoneBetween(leg.upperMesh, leg.hipPos, leg.kneePos);
+          alignBoneBetween(leg.lowerMesh, leg.kneePos, leg.footPos);
+
+          _subOffset.copy(_rightVec).multiplyScalar(leg.side * 0.028);
+          _subOffset.y += 0.02;
+          _pA.copy(leg.hipPos).add(_subOffset);
+          _pB.copy(leg.kneePos).add(_subOffset);
+          alignBoneBetween(leg.upperSubMesh, _pA, _pB);
+
+          _pA.copy(leg.kneePos).add(_subOffset);
+          _pB.copy(leg.footPos).add(_subOffset);
+          alignBoneBetween(leg.lowerSubMesh, _pA, _pB);
+
+          leg.kneeMesh.position.copy(leg.kneePos);
+          leg.ankleMesh.position.copy(leg.footPos);
+          leg.ankleMesh.position.y += 0.036;
+
+          // Position & articulate the 5-toed paw ("lapa"):
+          // When lifted in mid-step, the paw tilts slightly and its 5 toes curl downward;
+          // when planted on ground, the 5 toes spread flat and wide!
+          leg.pawMesh.position.copy(leg.footPos);
+          leg.pawMesh.rotation.set(-leg.liftAmount * 0.28, leg.footYaw, 0);
+
+          const toeCurl = leg.liftAmount * 0.36;
+          for (let d = 0; d < leg.toePivots.length; d++) {
+            leg.toePivots[d].rotation.x = toeCurl;
+          }
+
+          // Ground contact ripple
+          if (state.showRipples && leg.rippleAge < 1.0) {
+            leg.rippleAge += dt * 1.6;
+            const p = Math.min(1, leg.rippleAge);
+            leg.rippleMesh.position.set(leg.footPos.x, 0.004, leg.footPos.z);
+            const s = 0.7 + p * 1.3;
+            leg.rippleMesh.scale.set(s, s, s);
+            leg.rippleMesh.material.opacity = (1 - p) * 0.24;
+          } else {
+            leg.rippleMesh.material.opacity = 0;
+          }
+        }
+
+        // Smooth camera tracking
+        camera.position.lerp(camTargetPos, 1 - Math.exp(-5.0 * dt));
+        camera.lookAt(camLookTarget);
+      }
+
+      // =========================================================================
+      // 11. RESPONSIVE RESIZE & ANIMATION LOOP
+      // =========================================================================
+      function onWindowResize() {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        const isPortrait = width < 640;
+
+        camera.aspect = width / height;
+
+        if (state.cameraMode === 0) {
+          camTargetPos.set(0, isPortrait ? 35.0 : 27.5, isPortrait ? 9.5 : 7.5);
+          camLookTarget.set(0, 0, 0.5);
+        } else {
+          camTargetPos.set(0, isPortrait ? 18.5 : 13.8, isPortrait ? 27.5 : 21.0);
+          camLookTarget.set(0, 0.3, 0);
+        }
+
+        camera.updateProjectionMatrix();
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      }
+
+      window.addEventListener('resize', onWindowResize);
+      onWindowResize();
+
+      let prevTime = performance.now() * 0.001;
+
+      function animate() {
+        requestAnimationFrame(animate);
+
+        const now = performance.now() * 0.001;
+        const dt = Math.min(0.05, Math.max(0.001, now - prevTime));
+        prevTime = now;
+
+        updateSimulation(dt, now);
+        renderer.render(scene, camera);
+      }
+
+      updateHUDLabels();
+      animate();
+    });
+  </script>
+</body>
+</html>
